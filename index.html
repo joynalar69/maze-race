@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Maze Race</title>
+<title>Maze Race - 100 Levels</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#fff3e0;color:#222;text-align:center;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
@@ -14,6 +14,8 @@ button{font:inherit;cursor:pointer;touch-action:manipulation}
 .big.alt{background:#fff;color:#4e342e;border:2px solid #4e342e}
 .opt{border:2px solid #4e342e;background:#fff;color:#4e342e;padding:8px 14px;border-radius:999px;font-weight:700;margin:3px}
 .opt.on{background:#4e342e;color:#fff}
+input[type=range]{width:min(80vw,360px)}
+#lvInfo{font-size:14px;color:#6d4c41;min-height:40px;margin:4px 10px}
 #game{display:none}
 .hud{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:6px 8px}
 .hud div{background:#fff;border:2px solid var(--pc);color:var(--pc);border-radius:12px;padding:5px 12px;font-weight:700;min-width:84px;box-shadow:0 2px 4px rgba(0,0,0,.12)}
@@ -40,104 +42,148 @@ canvas{display:block;border-radius:12px;touch-action:none}
   <p class="sub">Help the singer reach the piano!<br>Touch a wall = back to start (new attempt, timer keeps running).<br><b>Fewest attempts wins. Same attempts? Faster time wins.</b></p>
   <div><b>Players</b><br>
     <button class="opt on" data-p="1">1</button><button class="opt" data-p="2">2</button><button class="opt" data-p="3">3</button><button class="opt" data-p="4">4</button></div>
-  <div style="margin-top:10px"><b>Maze size</b><br>
-    <button class="opt" data-d="10">Easy</button><button class="opt on" data-d="15">Medium</button><button class="opt" data-d="20">Hard</button></div>
-  <button class="big" style="margin-top:16px" onclick="newGame()">▶ Start</button>
+  <div style="margin-top:12px"><b>Level: <span id="lvNum">1</span> / 100</b><br>
+    <input type="range" id="lvRange" min="1" max="100" value="1"></div>
+  <div id="lvInfo"></div>
+  <button class="big" onclick="newGame()">▶ Start</button>
 </div>
 
 <div id="game">
   <div class="sub" id="info"></div>
   <div class="hud" id="hud">
-    <div>⏱ Time<b id="tm">0.0</b></div><div>🎯 Attempt<b id="at">1</b></div><div>⏳ Limit<b>180s</b></div>
+    <div>⏱ Time<b id="tm">0.0</b></div><div>🎯 Attempt<b id="at">1</b></div><div>⏳ Limit<b id="lm">180s</b></div>
   </div>
   <div class="wrap" id="wrap"><canvas id="cv"></canvas></div>
-  <div class="sub">Swipe/drag on the maze, use arrow keys, or the buttons</div>
+  <div class="sub" id="hint">Swipe/drag on the maze, use arrow keys, or the buttons</div>
   <div class="pad"><button class="u" data-m="0">▲</button><button class="l" data-m="3">◀</button><button class="d" data-m="2">▼</button><button class="r" data-m="1">▶</button></div>
-  <button class="big alt" onclick="newGame()">🔀 New Maze</button>
+  <button class="big alt" onclick="newGame()">🔀 New Layout</button>
   <button class="big alt" onclick="menu()">⚙ Settings</button>
 </div>
 
-<div class="ov" id="ready"><div class="box"><h2 id="rT" style="margin:0 0 8px"></h2><div class="sub">Timer starts when you press Start.</div><button class="big" onclick="go()">▶ Start</button></div></div>
+<div class="ov" id="ready"><div class="box"><h2 id="rT" style="margin:0 0 8px"></h2><div class="sub" id="rS">Timer starts when you press Start.</div><button class="big" onclick="go()">▶ Start</button></div></div>
 <div class="ov" id="over"><div class="box"><h2 id="oT" style="margin:0 0 6px"></h2><div class="sub" id="oS"></div><div id="oR"></div>
-  <button class="big" onclick="newGame()">🔀 New Maze</button><button class="big alt" onclick="menu()">⚙ Settings</button></div></div>
+  <button class="big" id="nextBtn" onclick="nextLevel()">Next Level ▶</button><button class="big alt" onclick="newGame()">🔀 Retry (new layout)</button><button class="big alt" onclick="menu()">⚙ Settings</button></div></div>
 
 <script>
-const COL=["#e91e63","#039be5","#43a047","#fb8c00"], LIMIT=180;
-// direction: [dx,dy,wallBit,oppositeBit]  0=N 1=E 2=S 3=W
-const DIR=[[0,-1,1,4],[1,0,2,8],[0,1,4,1],[-1,0,8,2]];
-let N=15,np=1,walls,pi=0,P=[],pos,trail,t0=0,tm=null,running=false,size=0;
+const COL=["#e91e63","#039be5","#43a047","#fb8c00"];
+const DIR=[[0,-1,1,4],[1,0,2,8],[0,1,4,1],[-1,0,8,2]]; // N E S W : [dx,dy,bit,oppositeBit]
+let N=15,np=1,lvl=1,PR,walls,S,G,sw=[],swSet,seen,pi=0,P=[],pos,trail,t0=0,tm=null,running=false,size=0,seed=1,rs,lastTick=0;
 const cv=document.getElementById("cv"),cx=cv.getContext("2d");
 const $=id=>document.getElementById(id);
+function mul(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 
-document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{np=+b.dataset.p;sel("[data-p]",b)});
-document.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{N=+b.dataset.d;sel("[data-d]",b)});
-function sel(q,b){document.querySelectorAll(q).forEach(x=>x.classList.toggle("on",x===b))}
-
-/* random maze each time (depth-first carving) */
-function gen(){
-  walls=Array.from({length:N},()=>Array(N).fill(15));
-  const seen=Array.from({length:N},()=>Array(N).fill(false)),st=[[0,0]];seen[0][0]=true;
-  while(st.length){
-    const [x,y]=st[st.length-1],o=[];
-    DIR.forEach(d=>{const nx=x+d[0],ny=y+d[1];if(nx>=0&&ny>=0&&nx<N&&ny<N&&!seen[ny][nx])o.push(d)});
-    if(!o.length){st.pop();continue}
-    const d=o[Math.random()*o.length|0],nx=x+d[0],ny=y+d[1];
-    walls[y][x]&=~d[2];walls[ny][nx]&=~d[3];seen[ny][nx]=true;st.push([nx,ny]);
-  }
+/* ---------- 100 levels: every level changes size and tricks ---------- */
+function params(L){
+  const n=8+Math.floor((L-1)*22/99);                                  // 8x8 ... 30x30
+  return{n,
+    fog:L>=21?Math.max(2,Math.round(7-(L-21)*5/79)):0,                 // limited view from level 21
+    shift:L>=41?Math.max(4,Math.round(12-(L-41)*8/59)):0,              // moving walls from level 41
+    braid:Math.min(.3,L/330),                                          // more loops = more wrong routes
+    p:[.9,.5,.2,.7][L%4],                                              // different maze "styles"
+    lim:120+n*6};
 }
+function describe(L){const q=params(L);return `${q.n}×${q.n} maze`+(q.fog?` · 🌫 fog (sight ${q.fog})`:"")+(q.shift?` · 🔶 orange walls move every ${q.shift}s`:"")+(L>=30?" · random goal":"")+` · limit ${q.lim}s`}
+$("lvRange").oninput=()=>{lvl=+$("lvRange").value;$("lvNum").textContent=lvl;$("lvInfo").textContent=describe(lvl)};
+$("lvInfo").textContent=describe(1);
+document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{np=+b.dataset.p;document.querySelectorAll("[data-p]").forEach(x=>x.classList.toggle("on",x===b))});
 
+/* ---------- random maze (new every time) ---------- */
+function gen(){
+  PR=params(lvl);N=PR.n;
+  walls=Array.from({length:N},()=>Array(N).fill(15));
+  const vis=Array.from({length:N},()=>Array(N).fill(false));
+  const corners=[[0,0],[N-1,0],[0,N-1],[N-1,N-1]],ci=Math.random()*4|0;
+  S=corners[ci];
+  if(lvl<30)G=corners[3-ci];else{do{G=[Math.random()*N|0,Math.random()*N|0]}while(Math.abs(G[0]-S[0])+Math.abs(G[1]-S[1])<N)}
+  const act=[S.slice()];vis[S[1]][S[0]]=true;
+  while(act.length){
+    const i=Math.random()<PR.p?act.length-1:Math.random()*act.length|0,[x,y]=act[i],o=[];
+    DIR.forEach(d=>{const nx=x+d[0],ny=y+d[1];if(nx>=0&&ny>=0&&nx<N&&ny<N&&!vis[ny][nx])o.push(d)});
+    if(!o.length){act.splice(i,1);continue}
+    const d=o[Math.random()*o.length|0],nx=x+d[0],ny=y+d[1];
+    walls[y][x]&=~d[2];walls[ny][nx]&=~d[3];vis[ny][nx]=true;act.push([nx,ny]);
+  }
+  // closed inner walls (E and S edges)
+  let closed=[];
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    if(x<N-1&&(walls[y][x]&2))closed.push({x,y,b:2});
+    if(y<N-1&&(walls[y][x]&4))closed.push({x,y,b:4});
+  }
+  for(let i=closed.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[closed[i],closed[j]]=[closed[j],closed[i]]}
+  const loops=Math.floor(N*N*PR.braid*.3);
+  for(let i=0;i<loops;i++)setWall(closed[i],true);       // permanent extra routes
+  sw=PR.shift?closed.slice(loops,loops+Math.floor(N*N*.12)):[];
+  swSet=new Set(sw.map(w=>w.x+","+w.y+","+w.b));
+  seed=Math.random()*1e9|0;
+}
+function setWall(w,open){
+  if(w.b===2){w.open=open;open?(walls[w.y][w.x]&=~2,walls[w.y][w.x+1]&=~8):(walls[w.y][w.x]|=2,walls[w.y][w.x+1]|=8)}
+  else{w.open=open;open?(walls[w.y][w.x]&=~4,walls[w.y+1][w.x]&=~1):(walls[w.y][w.x]|=4,walls[w.y+1][w.x]|=1)}
+}
+function toggleShift(){sw.forEach(w=>{if(rs()<.3)setWall(w,!w.open)});draw()}
+
+/* ---------- game flow ---------- */
 function newGame(){
-  gen();pi=0;pos=[0,0];trail=[[0,0]];P=Array.from({length:np},()=>({att:1,time:0,done:false,dnf:false}));
+  gen();pi=0;pos=S.slice();trail=[S.slice()];seen=null;
+  P=Array.from({length:np},()=>({att:1,time:0,done:false,dnf:false}));
   $("setup").style.display="none";$("game").style.display="block";$("over").style.display="none";
   resize();showReady();
 }
+function nextLevel(){lvl=Math.min(100,lvl+1);$("lvRange").value=lvl;$("lvNum").textContent=lvl;$("lvInfo").textContent=describe(lvl);newGame()}
 function menu(){clearInterval(tm);running=false;$("game").style.display="none";$("over").style.display="none";$("ready").style.display="none";$("setup").style.display="block"}
-
+function reveal(){
+  if(!PR.fog)return;const r=PR.fog;
+  for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+    const x=pos[0]+dx,y=pos[1]+dy;
+    if(x>=0&&y>=0&&x<N&&y<N&&dx*dx+dy*dy<=r*r+1)seen[y][x]=true;
+  }
+}
 function showReady(){
-  clearInterval(tm);running=false;pos=[0,0];trail=[[0,0]];
+  clearInterval(tm);running=false;pos=S.slice();trail=[S.slice()];
+  seen=Array.from({length:N},()=>Array(N).fill(false));reveal();
+  sw.forEach(w=>setWall(w,false));
   $("hud").className="hud p"+pi;
-  $("info").textContent=`Maze ${N}×${N} · Player ${pi+1} of ${np}`;
-  $("at").textContent=1;$("tm").textContent="0.0";
+  $("info").textContent=`Level ${lvl} · ${N}×${N} · Player ${pi+1} of ${np}`+(PR.fog?" · 🌫 fog":"")+(PR.shift?` · 🔶 orange walls move every ${PR.shift}s`:"");
+  $("at").textContent=1;$("tm").textContent="0.0";$("lm").textContent=PR.lim+"s";
   $("rT").textContent=`👩‍🎤 Player ${pi+1}, get ready!`;$("rT").style.color=COL[pi];
+  $("rS").textContent=`Level ${lvl}: ${describe(lvl)}`;
   $("ready").style.display="flex";draw();
 }
 function go(){
-  $("ready").style.display="none";running=true;t0=performance.now();
+  $("ready").style.display="none";rs=mul(seed);lastTick=0;running=true;t0=performance.now();
   tm=setInterval(()=>{
     const e=(performance.now()-t0)/1000;$("tm").textContent=e.toFixed(1);
-    if(e>=LIMIT){P[pi].dnf=true;P[pi].time=LIMIT;endTurn()}
+    if(e>=PR.lim){P[pi].dnf=true;P[pi].time=PR.lim;endTurn();return}
+    if(PR.shift){const k=Math.floor(e/PR.shift);while(lastTick<k){lastTick++;toggleShift()}}
   },100);
 }
-
 function move(d){
   if(!running)return;
   const [dx,dy,bit]=DIR[d],nx=pos[0]+dx,ny=pos[1]+dy;
-  if(nx<0||ny<0||nx>=N||ny>=N)return;           // outer border: no penalty
-  if(walls[pos[1]][pos[0]]&bit){crash();return}  // wall touched = new attempt
+  if(nx<0||ny<0||nx>=N||ny>=N)return;            // outer border: no penalty
+  if(walls[pos[1]][pos[0]]&bit){crash();return}   // wall touched = new attempt
   pos=[nx,ny];
   const k=trail.findIndex(t=>t[0]===nx&&t[1]===ny);
   if(k>=0)trail.length=k+1;else trail.push([nx,ny]);
-  draw();
-  if(nx===N-1&&ny===N-1){P[pi].done=true;P[pi].time=(performance.now()-t0)/1000;endTurn()}
+  reveal();draw();
+  if(nx===G[0]&&ny===G[1]){P[pi].done=true;P[pi].time=(performance.now()-t0)/1000;endTurn()}
 }
 function crash(){
   P[pi].att++;$("at").textContent=P[pi].att;
-  pos=[0,0];trail=[[0,0]];
+  pos=S.slice();trail=[S.slice()];
   const w=$("wrap");w.classList.remove("bad");void w.offsetWidth;w.classList.add("bad");
   if(navigator.vibrate)navigator.vibrate(80);
   draw();
 }
-function endTurn(){
-  clearInterval(tm);running=false;draw();
-  if(pi+1<np){pi++;showReady()}else finish();
-}
-
+function endTurn(){clearInterval(tm);running=false;draw();if(pi+1<np){pi++;showReady()}else finish()}
 function finish(){
   const rk=P.map((p,i)=>({...p,i})).sort((a,b)=>(a.dnf-b.dnf)||(a.att-b.att)||(a.time-b.time));
   const w=rk[0],tie=rk.length>1&&!rk[1].dnf&&rk[1].att===w.att;
-  $("oT").textContent=np>1?`🏆 Player ${w.i+1} wins!`:(w.dnf?"⏳ Time's up!":"🎉 You made it!");
-  $("oS").textContent=np>1?(tie?"Same attempts — the faster time wins!":"Fewest attempts wins."):"Try again for fewer attempts and a faster time.";
+  $("oT").textContent=np>1?`🏆 Player ${w.i+1} wins Level ${lvl}!`:(w.dnf?"⏳ Time's up!":`🎉 Level ${lvl} complete!`);
+  $("oS").textContent=np>1?(tie?"Same attempts — the faster time wins!":"Fewest attempts wins."):"Fewer attempts and a faster time = better.";
   $("oR").innerHTML=rk.map((p,k)=>`<div class="rank p${p.i}${k?"":" win"}"><span>${k+1}. Player ${p.i+1}</span><span>${p.dnf?"Time up":`${p.att} attempt${p.att>1?"s":""} · ${p.time.toFixed(1)}s`}</span></div>`).join("");
+  $("nextBtn").style.display=lvl<100?"inline-block":"none";
+  if(lvl>=100)$("oS").textContent="🏅 You finished all 100 levels!";
   $("over").style.display="flex";
 }
 
@@ -149,27 +195,35 @@ function resize(){
 }
 addEventListener("resize",resize);
 function draw(){
-  const s=size/N;cx.clearRect(0,0,size,size);cx.fillStyle="#fff";cx.fillRect(0,0,size,size);
-  const c=COL[pi]||COL[0];
-  // path trail
+  const s=size/N,c=COL[pi]||COL[0];
+  cx.fillStyle="#fff";cx.fillRect(0,0,size,size);
   cx.strokeStyle=c;cx.globalAlpha=.45;cx.lineWidth=s*.35;cx.lineCap=cx.lineJoin="round";cx.beginPath();
   trail.forEach((t,i)=>{const x=(t[0]+.5)*s,y=(t[1]+.5)*s;i?cx.lineTo(x,y):cx.moveTo(x,y)});cx.stroke();cx.globalAlpha=1;
+  const vis=(x,y)=>!PR.fog||(seen&&seen[y]&&seen[y][x]);
+  // walls: black = fixed, orange = moving
+  const edges=(orange)=>{
+    cx.beginPath();
+    for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+      if(!vis(x,y))continue;
+      const w=walls[y][x],X=x*s,Y=y*s;
+      const add=(bit,key,x1,y1,x2,y2)=>{if(!(w&bit))return;if(swSet.has(key)!==orange)return;cx.moveTo(x1,y1);cx.lineTo(x2,y2)};
+      add(1,x+","+(y-1)+",4",X,Y,X+s,Y);
+      add(8,(x-1)+","+y+",2",X,Y,X,Y+s);
+      if(x===N-1)add(2,x+","+y+",2",X+s,Y,X+s,Y+s);
+      if(y===N-1)add(4,x+","+y+",4",X,Y+s,X+s,Y+s);
+    }
+    cx.stroke();
+  };
+  cx.lineCap="square";cx.lineWidth=N>20?1.5:N>15?1.8:2.3;
+  cx.strokeStyle="#111";edges(false);
+  cx.strokeStyle="#ff6d00";cx.lineWidth+=.8;edges(true);
+  // fog cover
+  if(PR.fog){cx.fillStyle="#37474f";for(let y=0;y<N;y++)for(let x=0;x<N;x++)if(!vis(x,y))cx.fillRect(x*s-.5,y*s-.5,s+1,s+1)}
   // characters
   cx.textAlign="center";cx.textBaseline="middle";cx.font=`${s*.78}px serif`;
-  cx.fillText("👩‍🎤",s*.5,s*.55);cx.fillText("🎹",(N-.5)*s,(N-.5)*s+s*.05);
-  // player token
+  cx.fillText("👩‍🎤",(S[0]+.5)*s,(S[1]+.55)*s);cx.fillText("🎹",(G[0]+.5)*s,(G[1]+.55)*s);
   cx.fillStyle=c;cx.beginPath();cx.arc((pos[0]+.5)*s,(pos[1]+.5)*s,s*.22,0,7);cx.fill();
   cx.strokeStyle="#fff";cx.lineWidth=2;cx.stroke();
-  // walls
-  cx.strokeStyle="#111";cx.lineWidth=N>15?1.6:2.2;cx.lineCap="square";cx.beginPath();
-  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
-    const w=walls[y][x],X=x*s,Y=y*s;
-    if(w&1){cx.moveTo(X,Y);cx.lineTo(X+s,Y)}
-    if(w&8){cx.moveTo(X,Y);cx.lineTo(X,Y+s)}
-    if(x===N-1&&(w&2)){cx.moveTo(X+s,Y);cx.lineTo(X+s,Y+s)}
-    if(y===N-1&&(w&4)){cx.moveTo(X,Y+s);cx.lineTo(X+s,Y+s)}
-  }
-  cx.stroke();
 }
 
 /* ---------- controls: drag/swipe, keys, buttons ---------- */
