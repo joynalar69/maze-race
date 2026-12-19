@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maze Race</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#fff3e0;color:#222;text-align:center;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+h1{margin:14px 8px 4px;font-size:clamp(1.3rem,5vw,1.8rem)}
+.sub{color:#6d4c41;font-size:14px;margin:0 8px 10px}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+.big{border:none;background:#4e342e;color:#fff;padding:11px 22px;border-radius:999px;font-size:17px;font-weight:700;margin:5px;box-shadow:0 3px 8px rgba(0,0,0,.2)}
+.big.alt{background:#fff;color:#4e342e;border:2px solid #4e342e}
+.opt{border:2px solid #4e342e;background:#fff;color:#4e342e;padding:8px 14px;border-radius:999px;font-weight:700;margin:3px}
+.opt.on{background:#4e342e;color:#fff}
+#game{display:none}
+.hud{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin:6px 8px}
+.hud div{background:#fff;border:2px solid var(--pc);color:var(--pc);border-radius:12px;padding:5px 12px;font-weight:700;min-width:84px;box-shadow:0 2px 4px rgba(0,0,0,.12)}
+.hud b{display:block;font-size:20px}
+.wrap{position:relative;width:min(94vw,520px);margin:8px auto;border-radius:12px;background:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+canvas{display:block;border-radius:12px;touch-action:none}
+.wrap.bad{animation:shake .3s;box-shadow:0 0 0 4px #e53935}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.pad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(2,58px);gap:6px;justify-content:center;margin:8px auto}
+.pad button{border:none;border-radius:14px;background:#4e342e;color:#fff;font-size:24px}
+.pad button:active{background:#8d6e63}
+.pad .u{grid-column:2}.pad .l{grid-row:2;grid-column:1}.pad .d{grid-row:2;grid-column:2}.pad .r{grid-row:2;grid-column:3}
+.ov{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:20;align-items:center;justify-content:center;padding:12px}
+.ov .box{background:#fff;border-radius:18px;padding:20px;width:min(94vw,420px)}
+.rank{display:flex;justify-content:space-between;margin:6px 0;padding:8px 12px;border-radius:10px;border:2px solid var(--pc);color:var(--pc);font-weight:700}
+.rank.win{background:var(--pc);color:#fff}
+.p0{--pc:#e91e63}.p1{--pc:#039be5}.p2{--pc:#43a047}.p3{--pc:#fb8c00}
+</style>
+</head>
+<body>
+<h1>🎤 Maze Race 🎹</h1>
+
+<div id="setup">
+  <p class="sub">Help the singer reach the piano!<br>Touch a wall = back to start (new attempt, timer keeps running).<br><b>Fewest attempts wins. Same attempts? Faster time wins.</b></p>
+  <div><b>Players</b><br>
+    <button class="opt on" data-p="1">1</button><button class="opt" data-p="2">2</button><button class="opt" data-p="3">3</button><button class="opt" data-p="4">4</button></div>
+  <div style="margin-top:10px"><b>Maze size</b><br>
+    <button class="opt" data-d="10">Easy</button><button class="opt on" data-d="15">Medium</button><button class="opt" data-d="20">Hard</button></div>
+  <button class="big" style="margin-top:16px" onclick="newGame()">▶ Start</button>
+</div>
+
+<div id="game">
+  <div class="sub" id="info"></div>
+  <div class="hud" id="hud">
+    <div>⏱ Time<b id="tm">0.0</b></div><div>🎯 Attempt<b id="at">1</b></div><div>⏳ Limit<b>180s</b></div>
+  </div>
+  <div class="wrap" id="wrap"><canvas id="cv"></canvas></div>
+  <div class="sub">Swipe/drag on the maze, use arrow keys, or the buttons</div>
+  <div class="pad"><button class="u" data-m="0">▲</button><button class="l" data-m="3">◀</button><button class="d" data-m="2">▼</button><button class="r" data-m="1">▶</button></div>
+  <button class="big alt" onclick="newGame()">🔀 New Maze</button>
+  <button class="big alt" onclick="menu()">⚙ Settings</button>
+</div>
+
+<div class="ov" id="ready"><div class="box"><h2 id="rT" style="margin:0 0 8px"></h2><div class="sub">Timer starts when you press Start.</div><button class="big" onclick="go()">▶ Start</button></div></div>
+<div class="ov" id="over"><div class="box"><h2 id="oT" style="margin:0 0 6px"></h2><div class="sub" id="oS"></div><div id="oR"></div>
+  <button class="big" onclick="newGame()">🔀 New Maze</button><button class="big alt" onclick="menu()">⚙ Settings</button></div></div>
+
+<script>
+const COL=["#e91e63","#039be5","#43a047","#fb8c00"], LIMIT=180;
+// direction: [dx,dy,wallBit,oppositeBit]  0=N 1=E 2=S 3=W
+const DIR=[[0,-1,1,4],[1,0,2,8],[0,1,4,1],[-1,0,8,2]];
+let N=15,np=1,walls,pi=0,P=[],pos,trail,t0=0,tm=null,running=false,size=0;
+const cv=document.getElementById("cv"),cx=cv.getContext("2d");
+const $=id=>document.getElementById(id);
+
+document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{np=+b.dataset.p;sel("[data-p]",b)});
+document.querySelectorAll("[data-d]").forEach(b=>b.onclick=()=>{N=+b.dataset.d;sel("[data-d]",b)});
+function sel(q,b){document.querySelectorAll(q).forEach(x=>x.classList.toggle("on",x===b))}
+
+/* random maze each time (depth-first carving) */
+function gen(){
+  walls=Array.from({length:N},()=>Array(N).fill(15));
+  const seen=Array.from({length:N},()=>Array(N).fill(false)),st=[[0,0]];seen[0][0]=true;
+  while(st.length){
+    const [x,y]=st[st.length-1],o=[];
+    DIR.forEach(d=>{const nx=x+d[0],ny=y+d[1];if(nx>=0&&ny>=0&&nx<N&&ny<N&&!seen[ny][nx])o.push(d)});
+    if(!o.length){st.pop();continue}
+    const d=o[Math.random()*o.length|0],nx=x+d[0],ny=y+d[1];
+    walls[y][x]&=~d[2];walls[ny][nx]&=~d[3];seen[ny][nx]=true;st.push([nx,ny]);
+  }
+}
+
+function newGame(){
+  gen();pi=0;pos=[0,0];trail=[[0,0]];P=Array.from({length:np},()=>({att:1,time:0,done:false,dnf:false}));
+  $("setup").style.display="none";$("game").style.display="block";$("over").style.display="none";
+  resize();showReady();
+}
+function menu(){clearInterval(tm);running=false;$("game").style.display="none";$("over").style.display="none";$("ready").style.display="none";$("setup").style.display="block"}
+
+function showReady(){
+  clearInterval(tm);running=false;pos=[0,0];trail=[[0,0]];
+  $("hud").className="hud p"+pi;
+  $("info").textContent=`Maze ${N}×${N} · Player ${pi+1} of ${np}`;
+  $("at").textContent=1;$("tm").textContent="0.0";
+  $("rT").textContent=`👩‍🎤 Player ${pi+1}, get ready!`;$("rT").style.color=COL[pi];
+  $("ready").style.display="flex";draw();
+}
+function go(){
+  $("ready").style.display="none";running=true;t0=performance.now();
+  tm=setInterval(()=>{
+    const e=(performance.now()-t0)/1000;$("tm").textContent=e.toFixed(1);
+    if(e>=LIMIT){P[pi].dnf=true;P[pi].time=LIMIT;endTurn()}
+  },100);
+}
+
+function move(d){
+  if(!running)return;
+  const [dx,dy,bit]=DIR[d],nx=pos[0]+dx,ny=pos[1]+dy;
+  if(nx<0||ny<0||nx>=N||ny>=N)return;           // outer border: no penalty
+  if(walls[pos[1]][pos[0]]&bit){crash();return}  // wall touched = new attempt
+  pos=[nx,ny];
+  const k=trail.findIndex(t=>t[0]===nx&&t[1]===ny);
+  if(k>=0)trail.length=k+1;else trail.push([nx,ny]);
+  draw();
+  if(nx===N-1&&ny===N-1){P[pi].done=true;P[pi].time=(performance.now()-t0)/1000;endTurn()}
+}
+function crash(){
+  P[pi].att++;$("at").textContent=P[pi].att;
+  pos=[0,0];trail=[[0,0]];
+  const w=$("wrap");w.classList.remove("bad");void w.offsetWidth;w.classList.add("bad");
+  if(navigator.vibrate)navigator.vibrate(80);
+  draw();
+}
+function endTurn(){
+  clearInterval(tm);running=false;draw();
+  if(pi+1<np){pi++;showReady()}else finish();
+}
+
+function finish(){
+  const rk=P.map((p,i)=>({...p,i})).sort((a,b)=>(a.dnf-b.dnf)||(a.att-b.att)||(a.time-b.time));
+  const w=rk[0],tie=rk.length>1&&!rk[1].dnf&&rk[1].att===w.att;
+  $("oT").textContent=np>1?`🏆 Player ${w.i+1} wins!`:(w.dnf?"⏳ Time's up!":"🎉 You made it!");
+  $("oS").textContent=np>1?(tie?"Same attempts — the faster time wins!":"Fewest attempts wins."):"Try again for fewer attempts and a faster time.";
+  $("oR").innerHTML=rk.map((p,k)=>`<div class="rank p${p.i}${k?"":" win"}"><span>${k+1}. Player ${p.i+1}</span><span>${p.dnf?"Time up":`${p.att} attempt${p.att>1?"s":""} · ${p.time.toFixed(1)}s`}</span></div>`).join("");
+  $("over").style.display="flex";
+}
+
+/* ---------- drawing ---------- */
+function resize(){
+  size=Math.min(innerWidth*.94,520);const r=devicePixelRatio||1;
+  cv.style.width=cv.style.height=size+"px";cv.width=cv.height=Math.round(size*r);cx.setTransform(r,0,0,r,0,0);
+  if(walls&&trail)draw();
+}
+addEventListener("resize",resize);
+function draw(){
+  const s=size/N;cx.clearRect(0,0,size,size);cx.fillStyle="#fff";cx.fillRect(0,0,size,size);
+  const c=COL[pi]||COL[0];
+  // path trail
+  cx.strokeStyle=c;cx.globalAlpha=.45;cx.lineWidth=s*.35;cx.lineCap=cx.lineJoin="round";cx.beginPath();
+  trail.forEach((t,i)=>{const x=(t[0]+.5)*s,y=(t[1]+.5)*s;i?cx.lineTo(x,y):cx.moveTo(x,y)});cx.stroke();cx.globalAlpha=1;
+  // characters
+  cx.textAlign="center";cx.textBaseline="middle";cx.font=`${s*.78}px serif`;
+  cx.fillText("👩‍🎤",s*.5,s*.55);cx.fillText("🎹",(N-.5)*s,(N-.5)*s+s*.05);
+  // player token
+  cx.fillStyle=c;cx.beginPath();cx.arc((pos[0]+.5)*s,(pos[1]+.5)*s,s*.22,0,7);cx.fill();
+  cx.strokeStyle="#fff";cx.lineWidth=2;cx.stroke();
+  // walls
+  cx.strokeStyle="#111";cx.lineWidth=N>15?1.6:2.2;cx.lineCap="square";cx.beginPath();
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const w=walls[y][x],X=x*s,Y=y*s;
+    if(w&1){cx.moveTo(X,Y);cx.lineTo(X+s,Y)}
+    if(w&8){cx.moveTo(X,Y);cx.lineTo(X,Y+s)}
+    if(x===N-1&&(w&2)){cx.moveTo(X+s,Y);cx.lineTo(X+s,Y+s)}
+    if(y===N-1&&(w&4)){cx.moveTo(X,Y+s);cx.lineTo(X+s,Y+s)}
+  }
+  cx.stroke();
+}
+
+/* ---------- controls: drag/swipe, keys, buttons ---------- */
+let anc=null;
+cv.addEventListener("pointerdown",e=>{anc=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)});
+cv.addEventListener("pointermove",e=>{
+  if(!anc)return;const s=size/N,dx=e.clientX-anc[0],dy=e.clientY-anc[1];
+  if(Math.max(Math.abs(dx),Math.abs(dy))<s*.7)return;
+  const d=Math.abs(dx)>Math.abs(dy)?(dx>0?1:3):(dy>0?2:0);
+  anc=[anc[0]+DIR[d][0]*s,anc[1]+DIR[d][1]*s];move(d);
+});
+cv.addEventListener("pointerup",()=>anc=null);cv.addEventListener("pointercancel",()=>anc=null);
+document.querySelectorAll(".pad button").forEach(b=>b.onclick=()=>move(+b.dataset.m));
+addEventListener("keydown",e=>{
+  const m={ArrowUp:0,w:0,ArrowRight:1,d:1,ArrowDown:2,s:2,ArrowLeft:3,a:3}[e.key];
+  if(m!==undefined){e.preventDefault();move(m)}
+});
+</script>
+</body>
+</html>
